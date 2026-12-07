@@ -3,7 +3,9 @@
 #   api     —— FastAPI 巡检服务，与 workers 共用 PID 命名空间以读取其真实内存映射
 #
 # 共享卷：
-#   wp-data  权重文件(/data/weights/model.bin)，多进程映射同一 inode
+#   wp-data  权重文件(/data/weights/model.bin) 与冷热对照演练目录
+#            (/data/bench)，多进程映射同一 inode；卷在可回写磁盘文件系统上，
+#            fadvise 才能真正逐出页缓存
 #   wp-run   pidfile 与状态文件，供 api 向样例进程发信号
 name: weight-patrol
 
@@ -43,9 +45,15 @@ services:
       WP_PID_DIR: /run/weight-patrol
       WP_DEADLINE_MS: "1500"
       WP_EXCLUDE_SELF: "1"
+      # 冷热对照实验：演练文件放磁盘卷；默认 64 MiB，可被请求参数覆盖
+      WP_BENCH_DIR: /data/bench
+      WP_BENCH_DEFAULT_MB: "64"
     volumes:
       - wp-data:/data
       - wp-run:/run/weight-patrol
+    cap_add:
+      # 仅用于系统级 drop_caches 兜底；不给也能靠每文件 fadvise 完成冷态
+      - SYS_ADMIN
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).status==200 else 1)\""]
       interval: 5s

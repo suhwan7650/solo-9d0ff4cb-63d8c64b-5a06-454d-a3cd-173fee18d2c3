@@ -9,10 +9,11 @@ PY="$ROOT/../.venv/bin/python"
 RUN_DIR="${WP_LOCAL_RUN:-/tmp/weight-patrol-local}"
 LOG_DIR="$RUN_DIR/logs"
 DATA_DIR="$RUN_DIR/data"
+BENCH_DIR="$RUN_DIR/bench"
 PID_DIR="$RUN_DIR/pids"
 PORT="${WP_PORT:-8080}"
 
-mkdir -p "$LOG_DIR" "$DATA_DIR" "$PID_DIR"
+mkdir -p "$LOG_DIR" "$DATA_DIR" "$BENCH_DIR" "$PID_DIR"
 
 start() {
   if [ -f "$RUN_DIR/supervisor.pid" ] && kill -0 "$(cat "$RUN_DIR/supervisor.pid")" 2>/dev/null; then
@@ -28,6 +29,7 @@ start() {
   else
     WP_PROC_ROOT=/proc WP_WEIGHT_PATHS="$DATA_DIR/model.bin" \
     WP_PID_DIR="$PID_DIR" WP_DEADLINE_MS=1500 WP_EXCLUDE_SELF=1 \
+    WP_BENCH_DIR="$BENCH_DIR" WP_BENCH_DEFAULT_MB=16 \
       "$PY" -m uvicorn weight_patrol.api:app --host 127.0.0.1 --port "$PORT" \
       >"$LOG_DIR/api.log" 2>&1 &
     echo $! > "$RUN_DIR/api.pid"

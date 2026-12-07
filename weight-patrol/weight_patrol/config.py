@@ -29,6 +29,9 @@ class Settings:
     deadline_ms:  一致性采样最长重试时限，超时即报 ``pending``(待核)。
     proc_root:    procfs 根，测试时可指向夹具目录。
     exclude_self: 采集时排除巡检 API 自身进程。
+    bench_dir:    冷热对照演练文件目录(应放在可回写的真实磁盘文件系统，
+                  tmpfs 上冷态无法驱逐，会如实标记待核)。
+    bench_default_mb: 对照实验演练文件默认大小(MiB)。
     """
 
     weight_paths: list[str] = field(
@@ -37,6 +40,8 @@ class Settings:
     deadline_ms: int = int(os.environ.get("WP_DEADLINE_MS", "1500"))
     proc_root: str = os.environ.get("WP_PROC_ROOT", "/proc")
     exclude_self: bool = os.environ.get("WP_EXCLUDE_SELF", "1") != "0"
+    bench_dir: str = os.environ.get("WP_BENCH_DIR", "/data/bench")
+    bench_default_mb: int = int(os.environ.get("WP_BENCH_DEFAULT_MB", "64"))
 
 
 settings = Settings()

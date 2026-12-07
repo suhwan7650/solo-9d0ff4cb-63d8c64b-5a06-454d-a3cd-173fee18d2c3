@@ -36,4 +36,24 @@ curl -fsS -X POST "$BASE/control/restart" | jqf .
 sleep 2
 curl -fsS "$BASE/inspect" | jqf '{status, processes: [.processes[] | {pid, comm, anonymous_bytes}], totals}'
 
+say "7. 预热值不值：冷态 vs 全驻留逐页读取对照（同内容演练文件，条件均实测）"
+echo "--- 7.1 前置能力（文件系统类型 / 是否可冷态驱逐 / drop_caches）"
+curl -fsS "$BASE/bench/capabilities" | jqf .
+echo "--- 7.2 跑一轮对照（默认大小；并发请求服务端排队）"
+curl -fsS -X POST "$BASE/bench/warmup-compare" | jqf '{
+  status, fs_type, size_mb, drop_caches_ok, drop_caches_note,
+  files: {identical: .files.identical, sha256: .files.cold.sha256},
+  groups: {
+    cold: {status: .groups.cold.status, condition_verified: .groups.cold.condition_verified,
+           resident_pages_before: .groups.cold.resident_pages_before,
+           read_elapsed_ms: .groups.cold.read_elapsed_ms, major_faults: .groups.cold.major_faults,
+           pending_reasons: .groups.cold.pending_reasons},
+    warm: {status: .groups.warm.status, condition_verified: .groups.warm.condition_verified,
+           resident_pages_before: .groups.warm.resident_pages_before,
+           read_elapsed_ms: .groups.warm.read_elapsed_ms, major_faults: .groups.warm.major_faults,
+           pending_reasons: .groups.warm.pending_reasons}
+  },
+  warmup_elapsed_ms, conclusion, note, pending_reasons
+}'
+
 say "演示完成"

@@ -9,6 +9,8 @@
 * ``POST /control/churn/on|off``  打开/关闭改写抖动(制造不一致窗口)
 * ``POST /control/rewrite-step``  推进一轮单页改写
 * ``POST /control/restart``       终止并重启 restarted 样例进程
+* ``POST /bench/warmup-compare``  冷态 vs 预热全驻留逐页读取对照(值班问题)
+* ``GET  /bench/capabilities``    对照实验前置能力(文件系统/特权/驻留核对)
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ import signal
 
 from fastapi import FastAPI, HTTPException, Query
 
-from . import procfs
+from . import procfs, warmup
 from .config import Settings, settings as default_settings
 from .procfs import InspectionResult, ProcessReport
 
@@ -207,3 +209,67 @@ def restart_worker() -> dict:
     info = _send("restarted", signal.SIGTERM)
     info["restarting"] = True
     return info
+
+
+# --------------------------------------------------------------------------
+# 冷态 vs 预热全驻留对照实验
+# --------------------------------------------------------------------------
+
+@app.get("/bench/capabilities")
+def bench_capabilities() -> dict:
+    """上报对照实验在当前环境的前置能力，便于先判断会不会走待核路径。"""
+    cfg = default_settings
+    bench_dir = cfg.bench_dir
+    fs_type: str | None = None
+    dir_ready = False
+    try:
+        os.makedirs(bench_dir, exist_ok=True)
+        dir_ready = os.access(bench_dir, os.R_OK | os.W_OK | os.X_OK)
+        fs_type = warmup._fs_type(bench_dir)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"演练目录 {bench_dir} 不可用: {exc}") from exc
+    drop_ok = warmup.drop_caches_system()
+    return {
+        "bench_dir": bench_dir,
+        "dir_ready": dir_ready,
+        "fs_type": fs_type,
+        "is_tmpfs": fs_type == "tmpfs",
+        "cold_evictable": fs_type != "tmpfs",
+        "page_size": warmup.PAGE_SIZE,
+        "euid": os.geteuid(),
+        "drop_caches_available": drop_ok,
+        "default_size_mb": cfg.bench_default_mb,
+        "note": (
+            "tmpfs/shmem 上 POSIX_FADV_DONTNEED 无法驱逐页，冷组将标记待核；"
+            "请把 WP_BENCH_DIR 指到可回写的磁盘文件系统(如 compose 的 wp-data 卷)"
+            if fs_type == "tmpfs"
+            else "文件级 fadvise 可逐文件驱逐，mincore 逐页实测驻留"
+        ),
+    }
+
+
+@app.post("/bench/warmup-compare")
+def warmup_compare(
+    size_mb: int = Query(default=None, ge=1, le=2048),
+    drop_caches: bool = Query(default=True),
+) -> dict:
+    """一轮冷/暖对照：内容相同的两份演练文件，各自独立成组。
+
+    并发请求在服务端排队(模块级锁)，每轮只操作自己的演练目录，结束即清理。
+    """
+    cfg = default_settings
+    mb = size_mb if size_mb is not None else cfg.bench_default_mb
+    try:
+        os.makedirs(cfg.bench_dir, exist_ok=True)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"演练目录 {cfg.bench_dir} 不可用: {exc}") from exc
+    try:
+        result = warmup.run_comparison(
+            cfg.bench_dir, mb, use_drop_caches=drop_caches)
+    except warmup.BenchmarkError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return warmup.serialize(result)
